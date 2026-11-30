@@ -1,10 +1,26 @@
 # libimebridge
 
-OS の IME とアプリケーション独自のテキスト編集機能を接続する C ライブラリ。開発中の API で macOS AppKit、Windows IMM32、Linux Wayland と X11 XIM のバックエンドを提供する。対応範囲と今後の実装順は [実装計画](docs/plans/README.md) を参照。
+libimebridge は、独自のテキストエディターや入力欄を OS の IME に接続する C ライブラリです。アプリケーションが文書、選択範囲、描画を管理し、libimebridge が IME からの未確定文字列、確定、取消や、候補表示に必要な文字位置の問い合わせを仲介します。公開 API は開発中です。
 
-## macOS でビルドする
+## 対応バックエンド
 
-CMake 3.24 以上と macOS SDK が必要。
+| 環境 | バックエンド | ビルド設定 | 対話試験で使用した IME |
+| --- | --- | --- | --- |
+| macOS | AppKit | 既定で有効 | macOS 標準の日本語入力 |
+| Windows | IMM32 | 既定で有効 | Microsoft IME |
+| Windows | TSF（実験的） | `-DIME_ENABLE_WIN32_TSF=ON` | Microsoft IME |
+| Linux | Wayland `text-input-v3` | `-DIME_ENABLE_WAYLAND=ON` | Fcitx5 / Mozc |
+| Linux | X11 XIM | `-DIME_ENABLE_X11_XIM=ON` | Fcitx5 / Mozc、IBus / Mozc |
+
+Windows 11 では IMM32 と TSF の変換・確定・取消を確認し、同じ仮想画面の 100%（96 DPI）と 150%（144 DPI）で候補位置を比較しました。複数モニター間の移動は未確認です。試験環境と各バックエンドの検証範囲は [ローカル検証記録](docs/plans/local-validation.md) を参照してください。
+
+## ビルドとテスト
+
+CMake 3.24 以上と C11 対応コンパイラーが必要です。公開 C API は C99 から利用できます。静的ライブラリが既定です。共有ライブラリを作るには、構成時に `-DBUILD_SHARED_LIBS=ON` を指定します。
+
+### macOS でビルドする
+
+macOS SDK と Objective-C コンパイラーが必要です。
 
 ```sh
 cmake -S . -B build/macos -DIME_BUILD_TESTS=ON -DIME_BUILD_EXAMPLES=ON
@@ -13,58 +29,25 @@ ctest --test-dir build/macos --output-on-failure
 open build/macos/examples/macos/imebridge-macos.app
 ```
 
-サンプルにはスクロールできる入力欄が二つある。初期選択は `A😀B` の絵文字。日本語入力での変換・取消、選択範囲の置換、Tab での入力欄移動に使える。`--trace-input` を指定すると、入力欄、入力ソース、編集回数、要求された文字範囲の座標を標準出力へ書く。入力本文は出力しない。
+サンプルでは `A😀B` の絵文字が選択された状態から、日本語変換による選択置換、取消、Tab での入力欄移動を試せます。入力ソース、編集回数、座標を標準出力で確認するには `build/macos/examples/macos/imebridge-macos.app/Contents/MacOS/imebridge-macos --trace-input` を実行します。トレースの記録対象は入力元と編集・座標の情報です。
 
-AppKit の自己試験はウィンドウにフォーカスを与えられる対話セッションで実行する。AppKit の公開コールバックを呼び出し、UTF-16 の選択・置換、画面座標、取消、確定、入力欄とウィンドウの切り替えを検証する。日本語 IME の候補 UI と実キー入力の試験は [標準日本語入力の試験](docs/plans/acceptance-tests.md#macos-標準日本語入力の試験) を参照。
+AppKit の自動試験を実行するには、サンプルとテストを有効にした構成に `-DIME_TEST_MACOS_GUI=ON` を追加し、ウィンドウにフォーカスを与えられる対話セッションでビルド後に `ctest --test-dir build/macos -L gui --output-on-failure` を実行します。IME を使った手動試験の手順は [macOS 標準日本語入力の試験](docs/plans/acceptance-tests.md#macos-標準日本語入力の試験) にあります。
 
-```sh
-cmake -S . -B build/macos -DIME_BUILD_TESTS=ON -DIME_BUILD_EXAMPLES=ON -DIME_TEST_MACOS_GUI=ON
-cmake --build build/macos
-ctest --test-dir build/macos -L gui --output-on-failure
-```
+### Windows でビルドする
 
-## アプリケーションへの組み込み
-
-公開ヘッダーは `<ime/ime.h>`。AppKit 接続は Objective-C 用の `<ime/ime_macos.h>` にあり、アプリケーションのテキスト編集部分は C で実装できる。
-
-1. `ime_runtime_create` でランタイムを作り、`ime_macos_attach` でウィンドウ内のルート `NSView` を登録する。
-2. 入力欄ごとに `ime_client` の文書コールバックを登録して `ime_context_create` を呼び、`ime_macos_bind` で既存の `NSView` と接続する。ビューの `inputContext` からブリッジの `textInputContext` を返す。
-3. ビューの `keyDown:` や `mouseDown:` から `handleEvent:` を呼び、消費されなかったイベントをホストの通常処理に渡す。ビューとウィンドウのフォーカス変更は `ime_context_focus` / `ime_context_blur`、スクロールや再レイアウトは `ime_context_notify_layout_changed` に通知する。
-4. 入力欄、サーフェス、ランタイムの順に破棄する。AppKit への接続とコールバックはメインスレッドで扱う。
-
-位置と範囲には UTF-8 バイトオフセットを使う。ホストが確定済み文書を所有し、`apply_transaction` では配列順に操作を適用する。各範囲は直前までの編集を反映した事後状態を参照する。成功時は新しい文書リビジョンを返し、拒否時は呼び出し前の状態を保つ。ホスト自身が文書や選択を編集したら `ime_context_notify_text_changed` を呼ぶ。コールバックに渡されたテキストは呼び出し中に参照またはコピーする。
-
-AppKit バックエンドで機密入力を扱う場合は、ホスト側で `NSSecureTextField` などの専用入力欄を使う。`IME_INPUT_SENSITIVE` のコンテキストは AppKit のカスタムテキスト入力クライアントへの接続を拒否する。
-
-## Windows でビルドする
-
-Windows SDK と CMake 3.24 以上が必要。Windows では IMM32 バックエンドが既定で有効になる。
+Windows SDK が必要です。以下の構成では一つのサンプルで IMM32 と TSF を切り替えられます。
 
 ```powershell
-cmake -S . -B build/win32 -DIME_BUILD_TESTS=ON -DIME_BUILD_EXAMPLES=ON
+cmake -S . -B build/win32 -DIME_BUILD_TESTS=ON -DIME_BUILD_EXAMPLES=ON -DIME_ENABLE_WIN32_TSF=ON
 cmake --build build/win32 --config Debug
 ctest --test-dir build/win32 -C Debug --output-on-failure
 ```
 
-サンプルの `imebridge-win32.exe` は `build/win32/examples/win32/` の下に生成される。初期選択は二つの入力欄とも `A😀B` の絵文字。Tab またはクリックで欄を切り替え、Esc で変換を取り消せる。サンプルは Windows 10 バージョン 1703 以降の Per-Monitor V2 DPI モードを使う。
+Visual Studio などの複数構成ジェネレーターでは `build/win32/examples/win32/Debug/imebridge-win32.exe`、単一構成ジェネレーターでは `build/win32/examples/win32/imebridge-win32.exe` を実行します。引数なしで IMM32、`--tsf` 付きで TSF を使います。Tab またはクリックで入力欄を切り替え、Esc で変換を取り消せます。サンプルは Windows 10 バージョン 1703 以降の Per-Monitor V2 モードを使います。
 
-既存の Unicode ウィンドウは `<ime/ime_win32.h>` の `ime_win32_attach` で接続する。ホストが論理的な入力欄を選んで `ime_context_focus` を呼び、ウィンドウプロシージャの先頭で `ime_win32_handle_message` にメッセージを渡す。戻り値が `TRUE` ならハンドラーが返した `result` を使う。`FALSE` なら更新後の `lparam` でホストの通常処理を続ける。候補位置のコールバックはクライアント領域の左上を原点とした論理座標を返す。
+### Linux でビルドする
 
-```c
-LRESULT result;
-if (ime_win32_handle_message(surface, message, wparam, &lparam, &result)) {
-    return result;
-}
-/* ホストのメッセージ処理を続ける。未処理分は DefWindowProcW へ渡す。 */
-```
-
-Windows 上の Microsoft IME に対する実キー試験の状況は [ローカル検証記録](docs/plans/local-validation.md) を参照。
-
-TSF を試す場合は `-DIME_ENABLE_WIN32_TSF=ON` を追加し、サンプルを `imebridge-win32.exe --tsf` で起動する。既存のウィンドウに組み込む場合は `<ime/ime_win32_tsf.h>` を使い、`IME_BACKEND_WIN32_TSF` を選択して `ime_win32_tsf_attach` を呼ぶ。メッセージループでは `TranslateMessage` の前に `ime_win32_tsf_handle_key` を呼び、消費されなかったキーや `WM_CHAR` はホストで処理する。TSF の接続はウィンドウを所有する STA スレッド上で管理する。この経路は実験段階で、Windows の既定は IMM32。
-
-## Linux でビルドする
-
-Wayland と X11 はビルド時に個別に有効にできる。Wayland では `pkg-config`、`wayland-client`、`wayland-scanner`、`wayland-protocols`、テストをビルドする場合は `wayland-server` が必要。X11 では libX11 の開発パッケージが必要で、`xvfb-run` と `xauth` がある環境では X11 のイベント試験も実行される。
+Wayland と X11 は個別に有効化できます。Wayland には `pkg-config`、`wayland-client`、`wayland-scanner`、`wayland-protocols` が必要です。Wayland のテストを有効にする場合は `wayland-server` も必要です。X11 には libX11 の開発パッケージが必要です。`xvfb-run` と `xauth` があれば、X11 のイベント試験も実行されます。
 
 ```sh
 cmake -S . -B build/linux -DIME_ENABLE_WAYLAND=ON -DIME_ENABLE_X11_XIM=ON -DIME_BUILD_TESTS=ON
@@ -72,18 +55,44 @@ cmake --build build/linux
 ctest --test-dir build/linux --output-on-failure
 ```
 
-- **Wayland** は `<ime/ime_wayland.h>` を使う。ホストは `wl_registry` で得た `zwp_text_input_manager_v3` の名前とバージョン、既存の `wl_seat` と `wl_surface` を `ime_wayland_attach` に渡す。接続がない場合はバージョンを 0 とすると `IME_UNSUPPORTED` が返る。イベントのディスパッチとアプリ側のキー処理はホストが行い、入力欄のフォーカスをブリッジに通知する。機密入力欄から周辺文字列は送らない。
-- **X11** は `<ime/ime_x11.h>` を使う。ホストで UTF-8 ロケールと `XSetLocaleModifiers` を設定してから、既存の `Display` と `Window` を `ime_x11_attach` に渡す。ホストのイベントマスクに `ime_x11_filter_events` を加え、イベントを `ime_x11_handle_event` に一度渡す。戻り値が `False` のイベントはホストで処理する。ウィンドウのフォーカスが外れたら、入力欄に `ime_context_blur` を呼ぶ。未確定表示用と候補位置指定用の機能フラグは、XIM が提示した入力スタイルに応じて返る。
-- **バックエンド選択**はホストが使用するネイティブ接続に合わせて `IME_BACKEND_WAYLAND` か `IME_BACKEND_X11_XIM` を指定できる。Linux で `IME_BACKEND_AUTO` を指定すると、有効な構成の中から、環境変数を基に Wayland、X11 の順に選ぶ。接続に失敗した場合は、ホストの通常入力を続けられる。
+Wayland の実行時には `zwp_text_input_manager_v3` を公開するコンポジターが必要です。X11 の機能は XIM が提供する入力スタイルで決まります。アプリケーションが接続方式を把握している場合は `IME_BACKEND_WAYLAND` または `IME_BACKEND_X11_XIM` を指定できます。`IME_BACKEND_AUTO` はビルド済みのバックエンドから環境変数に応じて Wayland、X11 の順に選びます。
 
-確認済みのコンポジター、IME、入力スタイルは [ローカル検証記録](docs/plans/local-validation.md) を参照。
+## インストールと組み込み
 
-## インストール
-
-共有ライブラリは構成時に `-DBUILD_SHARED_LIBS=ON` を指定する。ビルドとテスト後、CMake パッケージを使用する場所へインストールする。
+ビルド済みの構成をインストールします。次は macOS の例です。Windows で複数構成ジェネレーターを使う場合は、インストール時にもビルドと同じ `--config` を指定します。
 
 ```sh
 cmake --install build/macos --prefix "$PWD/build/install"
 ```
 
-利用側は `find_package(imebridge CONFIG REQUIRED)` で読み込み、`imebridge::imebridge` とリンクする。探索にはインストール先を `CMAKE_PREFIX_PATH` へ渡せる。
+利用側の CMake プロジェクトでは、既存のターゲット（この例では `my_app`）を `imebridge::imebridge` にリンクします。CMake の構成時に `CMAKE_PREFIX_PATH` にインストール先を指定するとパッケージを検出できます。
+
+```cmake
+find_package(imebridge CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE imebridge::imebridge)
+```
+
+1. `<ime/ime.h>` をインクルードし、`ime_runtime_create` でランタイムを作ります。プラットフォーム別の接続関数で、既存のウィンドウやサーフェスを登録します。
+2. 入力欄ごとに `ime_client` のコールバックを用意して `ime_context_create` を呼びます。文字位置には UTF-8 のバイトオフセットを使い、`apply_transaction` では操作を順番にまとめて適用します。各操作の範囲は、それまでの編集を反映した文書に対するものです。成功時は適用後の文書リビジョンを返します。未確定表示だけが変わる場合は既存のリビジョンを返し、失敗時は呼び出し前の状態を保ちます。
+3. フォーカスは `ime_context_focus` と `ime_context_blur` で通知します。ホスト側で文書や選択を変更したら `ime_context_notify_text_changed`、スクロールや再レイアウトで座標が変わったら `ime_context_notify_layout_changed` を呼びます。
+4. 終了時は入力欄のコンテキスト、サーフェス、ランタイムの順に破棄します。
+
+ネイティブイベントの接続方法はバックエンドごとに異なります。
+
+- **AppKit** は `<ime/ime_macos.h>` の `ime_macos_attach` と `ime_macos_bind` をメインスレッドで使います。ホストビューの `inputContext` からブリッジの `textInputContext` を返し、キーやマウスイベントを `handleEvent:` に渡します。パスワード入力には `NSSecureTextField` などの専用入力欄を使います。 [macOS サンプル](examples/macos/main.m)
+- **IMM32** は `<ime/ime_win32.h>` の `ime_win32_attach` を使います。Unicode ウィンドウのプロシージャの先頭で `ime_win32_handle_message` を呼び、消費された場合は受け取った `LRESULT` を返します。処理を続ける場合は更新された `lparam` を使います。 [Win32 サンプル](examples/win32/main.c)
+- **TSF** は `<ime/ime_win32_tsf.h>` で `IME_BACKEND_WIN32_TSF` を選択し、ウィンドウを所有する STA スレッドで `ime_win32_tsf_attach` を呼びます。メッセージループでは `TranslateMessage` の前に `ime_win32_tsf_handle_key` を呼びます。消費されなかったキーと `WM_CHAR` はホストが処理します。 [Win32 サンプル](examples/win32/main.c)
+- **Wayland** は `ime_wayland_attach` に、レジストリの `zwp_text_input_manager_v3` の名前とバージョン、既存の `wl_seat` と `wl_surface` を渡します。イベントのディスパッチはホストが行います。 [Wayland ヘッダー](include/ime/ime_wayland.h)
+- **X11** は UTF-8 ロケールと `XSetLocaleModifiers` を設定してから `ime_x11_attach` を呼びます。`ime_x11_filter_events` のマスクをイベント選択に加え、通常処理の前に各イベントを `ime_x11_handle_event` に渡します。 [X11 ヘッダー](include/ime/ime_x11.h)
+
+文書の所有権、文字範囲、編集コールバックの詳細は [共通コアの契約](docs/plans/core-contract.md) を参照してください。
+
+## ドキュメント
+
+- [設計ノート](docs/notes/README.md)
+- [実装計画](docs/plans/README.md)
+- [受け入れ試験](docs/plans/acceptance-tests.md)
+
+## ライセンス
+
+libimebridge は BSD Zero Clause License（SPDX 識別子 `0BSD`）で提供します。 [ライセンス本文](LICENSE)
