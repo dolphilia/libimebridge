@@ -1,5 +1,7 @@
 # libimebridge
 
+macOS バックエンドのビルドには `libcocoa::libcocoa` が必要です。単体で構成するときは、インストール済みの libcocoa を `CMAKE_PREFIX_PATH` から指定します。ホストビューで使う `IMEBridgeInputClient` のクラス名と、`textInputContext` および `handleEvent:` の呼び出し方は従来と同じです。
+
 libimebridge は、独自のテキストエディターや入力欄を OS の IME に接続する C ライブラリです。アプリケーションが文書、選択範囲、描画を管理し、libimebridge が IME からの未確定文字列、確定、取消や、候補表示に必要な文字位置の問い合わせを仲介します。公開 API は開発中です。
 
 ## 対応バックエンド
@@ -31,7 +33,7 @@ open build/macos/examples/macos/imebridge-macos.app
 
 サンプルでは `A😀B` の絵文字が選択された状態から、日本語変換による選択置換、取消、Tab での入力欄移動を試せます。入力ソース、編集回数、座標を標準出力で確認するには `build/macos/examples/macos/imebridge-macos.app/Contents/MacOS/imebridge-macos --trace-input` を実行します。トレースの記録対象は入力元と編集・座標の情報です。
 
-AppKit の自動試験を実行するには、サンプルとテストを有効にした構成に `-DIME_TEST_MACOS_GUI=ON` を追加し、ウィンドウにフォーカスを与えられる対話セッションでビルド後に `ctest --test-dir build/macos -L gui --output-on-failure` を実行します。IME を使った手動試験の手順は [macOS 標準日本語入力の試験](docs/plans/acceptance-tests.md#macos-標準日本語入力の試験) にあります。
+macOSサンプルを構成するソースはCです。窓、スクロール、描画、入力イベント、Undoの接続は `libcocoa` を使います。AppKitの自己試験は、サンプルとテストを有効にして `-DIME_TEST_MACOS_GUI=ON` を追加し、対話セッションで `ctest --test-dir build/macos -L gui --output-on-failure` を実行します。起動後にキーウィンドウにならない場合は試験窓を前面にします。IMEを使った手動試験の手順は [macOS 標準日本語入力の試験](docs/plans/acceptance-tests.md#macos-標準日本語入力の試験) にあります。
 
 ### Windows でビルドする
 

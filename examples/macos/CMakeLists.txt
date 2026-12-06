@@ -1,6 +1,6 @@
-add_executable(imebridge-macos MACOSX_BUNDLE main.m)
-target_compile_options(imebridge-macos PRIVATE -fobjc-arc)
-target_link_libraries(imebridge-macos PRIVATE imebridge::imebridge "$<LINK_LIBRARY:FRAMEWORK,AppKit>")
+add_executable(imebridge-macos MACOSX_BUNDLE main.c editor.c document.c self_test.c)
+target_compile_features(imebridge-macos PRIVATE c_std_17)
+target_link_libraries(imebridge-macos PRIVATE imebridge::imebridge libcocoa::libcocoa)
 set_target_properties(imebridge-macos PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "IME Bridge Example"
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.libimebridge.example"
@@ -20,10 +20,16 @@ if(BUILD_SHARED_LIBS)
     )
 endif()
 
+if(IME_BUILD_TESTS)
+    add_executable(imebridge-demo-document-test document.c document_test.c)
+    target_include_directories(imebridge-demo-document-test PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    add_test(NAME demo_document COMMAND imebridge-demo-document-test)
+endif()
+
 if(IME_TEST_MACOS_GUI)
     add_test(NAME appkit
         COMMAND "${CMAKE_COMMAND}"
-            "-DAPP_BUNDLE=$<TARGET_BUNDLE_DIR:imebridge-macos>"
+            "-DAPP_EXECUTABLE=$<TARGET_FILE:imebridge-macos>"
             "-DTEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/self-test"
             -P "${PROJECT_SOURCE_DIR}/tests/run_macos_self_test.cmake"
     )

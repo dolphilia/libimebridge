@@ -4,35 +4,30 @@
 #include <ime/ime.h>
 
 #ifdef __OBJC__
-#import <AppKit/AppKit.h>
-
+#include <libcocoa/appkit/text_input_client.h>
 IME_EXPORT
-@interface IMEBridgeInputClient : NSObject <NSTextInputClient>
-
-/* Return this property from the existing host view's -inputContext method. */
-@property(nonatomic, readonly) NSTextInputContext *textInputContext;
-/* Called for keyboard or mouse input. Pass an unhandled event to the host's normal path. */
-- (BOOL)handleEvent:(NSEvent *)event;
-
-- (instancetype)init NS_UNAVAILABLE;
-+ (instancetype)new NS_UNAVAILABLE;
-
+@interface IMEBridgeInputClient : LibcocoaTextInputClient
 @end
+typedef NSView *ime_macos_view_ref;
+typedef IMEBridgeInputClient *ime_macos_input_ref;
+#else
+typedef void *ime_macos_view_ref;
+typedef void *ime_macos_input_ref;
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* The host owns the root view. All views bound to the surface descend from it. */
-IME_EXPORT ime_result ime_macos_attach(ime_runtime *runtime, NSView *root, ime_surface **out);
+IME_EXPORT ime_result ime_macos_attach(ime_runtime *runtime, ime_macos_view_ref root, ime_surface **out);
 
 /* The context owns its responder bridge until destruction. Pass a view already under root.
    The view must call ime_context_focus/blur as its host and window focus change. */
-IME_EXPORT ime_result ime_macos_bind(ime_context *context, NSView *view, IMEBridgeInputClient **out);
+IME_EXPORT ime_result ime_macos_bind(ime_context *context, ime_macos_view_ref view, ime_macos_input_ref *out);
 
 #ifdef __cplusplus
 }
 #endif
-#endif /* __OBJC__ */
 
 #endif
