@@ -175,6 +175,25 @@ static void test_transactions(ime_surface *surface)
     CHECK(strcmp(document.text, "A😀B") == 0 && document.undo_count == 0);
     CHECK(ime_apply(context, first_generation, &preedit) == IME_STALE);
 
+    /* commit keeps the composed text. */
+    test_document kept = selection_document();
+    ime_context *committing = make_context(surface, &kept, IME_INPUT_TEXT);
+    CHECK(ime_context_commit(NULL) == IME_INVALID_ARGUMENT);
+    CHECK(ime_context_commit(committing) == IME_OK && kept.apply_count == 0);
+    CHECK(ime_context_focus(committing) == IME_OK);
+    CHECK(ime_context_commit(committing) == IME_OK && kept.apply_count == 0);
+    CHECK(ime_apply(committing, committing->generation, &preedit) == IME_OK);
+    kept.reject = true;
+    CHECK(ime_context_commit(committing) == IME_REJECTED);
+    CHECK(ime_has_preedit(committing) && strcmp(kept.text, "A😀B") == 0);
+    kept.reject = false;
+    CHECK(ime_context_commit(committing) == IME_OK);
+    CHECK(!ime_has_preedit(committing) && kept.preedit[0] == '\0');
+    CHECK(strcmp(kept.text, "AにほんB") == 0 && kept.undo_count == 1);
+    CHECK(kept.info.selection.anchor == 10 && kept.info.selection.cursor == 10);
+    CHECK(ime_context_destroy(committing) == IME_OK);
+    CHECK(ime_context_focus(context) == IME_OK);
+
     const ime_edit commit_edits[] = {
         {.type = IME_EDIT_CLEAR_PREEDIT},
         {.type = IME_EDIT_REPLACE, .data.replace = {{1, 5}, TEXT("日本")}},

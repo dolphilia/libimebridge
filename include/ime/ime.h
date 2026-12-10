@@ -24,6 +24,11 @@ IME_EXPORT ime_result ime_context_destroy(ime_context *context);
 IME_EXPORT ime_result ime_context_focus(ime_context *context);
 IME_EXPORT ime_result ime_context_blur(ime_context *context);
 IME_EXPORT ime_result ime_context_reset(ime_context *context);
+/* Ends a composition by keeping its text: the preedit replaces its range and
+ * the caret moves after it, in one transaction. Use before the host moves the
+ * caret or gives up focus. reset, by contrast, discards the preedit. Without a
+ * preedit this behaves as reset. A rejected transaction leaves it composing. */
+IME_EXPORT ime_result ime_context_commit(ime_context *context);
 /* Inform the runtime after a host-side document or selection edit, or after relayout. */
 IME_EXPORT ime_result ime_context_notify_text_changed(ime_context *context);
 IME_EXPORT ime_result ime_context_notify_layout_changed(ime_context *context);

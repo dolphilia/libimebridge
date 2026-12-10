@@ -569,6 +569,47 @@ ime_result ime_context_reset(ime_context *context)
     return result;
 }
 
+static ime_result commit_preedit(ime_context *context)
+{
+    ime_document_info document;
+    ime_result result = ime_get_document(context, &document);
+    if (result != IME_OK) {
+        return result;
+    }
+    /* Applying the transaction releases the preedit storage, so copy first. */
+    const size_t length = context->preedit.text.length;
+    const ime_range range = context->preedit.replacement;
+    char *text = malloc(length);
+    if (text == NULL) {
+        return IME_OUT_OF_MEMORY;
+    }
+    memcpy(text, context->preedit.text.text, length);
+    const uint64_t cursor = range.start + length;
+    const ime_edit edits[] = {
+        {.type = IME_EDIT_CLEAR_PREEDIT},
+        {.type = IME_EDIT_REPLACE, .data.replace = {range, {text, length}}},
+        {.type = IME_EDIT_SET_SELECTION, .data.selection = {cursor, cursor}}
+    };
+    const ime_transaction transaction = {document.revision, edits, 3};
+    result = ime_apply(context, context->generation, &transaction);
+    free(text);
+    return result;
+}
+
+ime_result ime_context_commit(ime_context *context)
+{
+    if (context == NULL) {
+        return IME_INVALID_ARGUMENT;
+    }
+    ime_runtime *runtime = context->surface->runtime;
+    ime_result result = ime_check_mutation(runtime);
+    if (result == IME_OK && runtime->focused == context && ime_has_preedit(context) &&
+        context->preedit.text.length != 0) {
+        result = commit_preedit(context);
+    }
+    return result == IME_OK ? ime_context_reset(context) : result;
+}
+
 ime_result ime_context_notify_text_changed(ime_context *context)
 {
     return ime_context_reset(context);
